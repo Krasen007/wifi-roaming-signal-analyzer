@@ -61,6 +61,7 @@ export function WiredPanel({
   const [paste, setPaste] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const socketTouched = useRef(false);
   const switchTouched = useRef(false);
   const portTouched = useRef(false);
@@ -144,7 +145,7 @@ export function WiredPanel({
     setVlan(info?.lldp?.vlan || "");
   };
 
-  const save = () => {
+  const commitSave = () => {
     const label = socket.trim() || registered?.socket || suggested;
     if (!label) return;
     const key = slugify(label) || `port-${Date.now()}`;
@@ -177,6 +178,14 @@ export function WiredPanel({
     next[key] = entry;
     onChange(next);
     resetEntryForm();
+  };
+
+  const save = () => {
+    if (registered) {
+      setConfirmOverwrite(true);
+      return;
+    }
+    commitSave();
   };
 
   const patch = (key: string, changes: Partial<WiredRegistryEntry>) => {
@@ -546,10 +555,10 @@ export function WiredPanel({
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <button
                 onClick={save}
-                disabled={!(socket.trim() || suggested)}
+                disabled={!(socket.trim() || suggested || registered)}
                 className={cn(
                   "inline-flex min-h-11 items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white transition",
-                  !(socket.trim() || suggested)
+                  !(socket.trim() || suggested || registered)
                     ? "cursor-not-allowed bg-slate-200 text-slate-500"
                     : "bg-indigo-600 hover:bg-indigo-500"
                 )}
@@ -838,6 +847,50 @@ export function WiredPanel({
         </div>
       </Card>
 
+      {confirmOverwrite && registered && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="overwrite-socket-title"
+          onClick={() => setConfirmOverwrite(false)}
+        >
+          <Card
+            className="w-full max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="overwrite-socket-title" className="text-sm font-semibold text-[var(--fs-text)]">
+              Overwrite saved socket?
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--fs-text-secondary)]">
+              This switch port is already saved as <b>{registered.socket}</b>
+              {[registered.building, registered.floor, registered.location].filter(Boolean).length > 0
+                ? ` — ${[registered.building, registered.floor, registered.location]
+                    .filter(Boolean)
+                    .join(" · ")}`
+                : ""}
+              . Overwrite the existing entry?
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                onClick={() => setConfirmOverwrite(false)}
+                className="inline-flex min-h-11 items-center rounded-lg border border-[var(--fs-border)] px-4 py-2 text-sm font-semibold text-[var(--fs-text)] transition hover:bg-[var(--fs-bg-secondary)]"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  setConfirmOverwrite(false);
+                  commitSave();
+                }}
+                className="inline-flex min-h-11 items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
+              >
+                Overwrite
+              </button>
+            </div>
+          </Card>
+        </div>
+      )}
 
     </div>
   );
