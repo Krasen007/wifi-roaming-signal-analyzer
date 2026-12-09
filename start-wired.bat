@@ -8,11 +8,11 @@ REM    2. the production preview server (npm run start). The bundle is rebuilt
 REM       only when source files are newer than dist\, so repeat launches are fast
 REM    3. the app itself, already in wired live mode (?wired=wired.txt)
 REM
-REM  Double-click this file. Close the two long-running windows (scan loop and
-REM  server) to stop everything; the LLDP capture window closes on its own.
+REM  Double-click this file. The wired scanner closes itself once the switch is
+REM  identified; close the server window to stop the app.
 REM ===========================================================================
 setlocal EnableExtensions
-title FloorScope wired launcher
+title FloorScope wired scanner
 cd /d "%~dp0"
 
 set "WIREDFILE=wired.txt"
@@ -33,9 +33,11 @@ if exist "node_modules" (
 )
 
 REM --- 2) Wired loop (writes wired.txt next to this file) ------------------
-echo [2/3] Starting the wired scan loop in its own PowerShell window ...
-start "FloorScope LLDP capture - closes when done" /min powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\lldp-capture.ps1" -OutFile "%~dp0lldp.txt"
-start "FloorScope wired scan loop - close this window to stop" powershell -NoExit -NoProfile -ExecutionPolicy Bypass -Command "Set-Location -LiteralPath '%~dp0'; while ($true) { & '%~dp0scripts\wired-snapshot.ps1' -OutFile '%~dp0%WIREDFILE%' -LldpFile '%~dp0lldp.txt'; Start-Sleep 5 }"
+echo [2/3] Starting the wired scanner in its own PowerShell window ...
+REM Drop any LLDP result left from a previous run so the new capture starts clean.
+if exist "%~dp0lldp.txt" del "%~dp0lldp.txt" >nul 2>&1
+start "FloorScope wired scanner - LLDP" /min powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\lldp-capture.ps1" -OutFile "%~dp0lldp.txt"
+start "FloorScope wired scanner" powershell -NoExit -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\wired-loop.ps1" -OutFile "%~dp0%WIREDFILE%" -LldpFile "%~dp0lldp.txt"
 
 REM --- 3) Production server (build only when needed, then vite preview) -----
 echo [3/3] Starting the production preview server in its own window ...
@@ -59,12 +61,12 @@ echo   FloorScope wired scanner is LIVE
 echo ==========================================================
 echo   App        : http://localhost:%PORT%/?wired=%WIREDFILE%
 echo   Wired file : %CD%\%WIREDFILE%
-echo   Scan loop  : "FloorScope wired scan loop" window - Ctrl+C or close it to stop
+echo   Scanner    : "FloorScope wired scanner" window - stops itself once the switch is identified
 echo   Server     : "FloorScope server" window - close it to stop
 echo ==========================================================
 echo   The URL carries ?wired=%WIREDFILE%, so the app starts watching the
-echo   wired file by itself - no file picker needed. Keep both windows open
-echo   while testing; a new snapshot shows up every ~5 seconds.
+echo   wired file by itself - no file picker needed. The scanner writes a new
+echo   snapshot every ~5 seconds and then closes once it hears the switch.
 echo ==========================================================
 echo.
 exit /b 0

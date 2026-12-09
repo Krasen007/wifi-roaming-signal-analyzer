@@ -270,8 +270,6 @@ export default function App() {
             onChange={updateWiredRegistry}
             onIngest={setWired}
             apRegistry={registry}
-            currentBuilding={currentBuilding}
-            currentFloor={currentFloor}
           />
         )}
       </main>

@@ -22,6 +22,7 @@ import type {
 } from "../lib/types";
 import {
   findRegisteredSocket,
+  isUnknownIp,
   parseWired,
   slugify,
   suggestedSocketLabel,
@@ -39,8 +40,6 @@ export function WiredPanel({
   onChange,
   onIngest,
   apRegistry,
-  currentBuilding,
-  currentFloor,
 }: {
   info: WiredInfo | null;
   watch: WiredWatch;
@@ -48,15 +47,15 @@ export function WiredPanel({
   onChange: (r: WiredRegistry) => void;
   onIngest: (info: WiredInfo) => void;
   apRegistry: Registry;
-  currentBuilding: string;
-  currentFloor: string;
 }) {
   const [socket, setSocket] = useState("");
-  const [building, setBuilding] = useState(currentBuilding);
-  const [floor, setFloor] = useState(currentFloor);
+  const [building, setBuilding] = useState("");
+  const [floor, setFloor] = useState("");
   const [location, setLocation] = useState("");
   const [switchName, setSwitchName] = useState("");
   const [switchPort, setSwitchPort] = useState("");
+  const [switchMac, setSwitchMac] = useState("");
+  const [switchMgmtIp, setSwitchMgmtIp] = useState("");
   const [vlan, setVlan] = useState("");
   const [notes, setNotes] = useState("");
   const [paste, setPaste] = useState("");
@@ -65,28 +64,17 @@ export function WiredPanel({
   const socketTouched = useRef(false);
   const switchTouched = useRef(false);
   const portTouched = useRef(false);
+  const switchMacTouched = useRef(false);
+  const switchIpTouched = useRef(false);
   const vlanTouched = useRef(false);
-
-  useEffect(() => {
-    setBuilding((v) => v || currentBuilding);
-  }, [currentBuilding]);
-  useEffect(() => {
-    setFloor((v) => v || currentFloor);
-  }, [currentFloor]);
 
   const registered = useMemo(() => findRegisteredSocket(registry, info), [registry, info]);
   const suggested = useMemo(() => suggestedSocketLabel(info), [info]);
 
   useEffect(() => {
     if (socketTouched.current) return;
-    if (registered) setSocket(registered.socket);
-    else if (suggested) setSocket(suggested);
-  }, [suggested, registered]);
-
-  useEffect(() => {
-    setLocation(registered?.location ?? "");
-    setNotes(registered?.notes ?? "");
-  }, [registered]);
+    if (suggested) setSocket(suggested);
+  }, [suggested]);
 
   const lastLldpRef = useRef("");
   useEffect(() => {
@@ -97,19 +85,26 @@ export function WiredPanel({
       lastLldpRef.current = sig;
       switchTouched.current = false;
       portTouched.current = false;
+      switchMacTouched.current = false;
+      switchIpTouched.current = false;
       vlanTouched.current = false;
       socketTouched.current = false;
       setSwitchName(info?.lldp?.systemName || "");
       setSwitchPort(info?.lldp?.portId || "");
+      setSwitchMac(info?.lldp?.chassisId || "");
+      setSwitchMgmtIp(info?.lldp?.mgmtAddress || "");
       setVlan(info?.lldp?.vlan || "");
-      if (registered) setSocket(registered.socket);
-      else if (suggested) setSocket(suggested);
+      setLocation("");
+      setNotes("");
+      if (suggested) setSocket(suggested);
       return;
     }
     if (!switchTouched.current) setSwitchName(info?.lldp?.systemName || "");
     if (!portTouched.current) setSwitchPort(info?.lldp?.portId || "");
+    if (!switchMacTouched.current) setSwitchMac(info?.lldp?.chassisId || "");
+    if (!switchIpTouched.current) setSwitchMgmtIp(info?.lldp?.mgmtAddress || "");
     if (!vlanTouched.current) setVlan(info?.lldp?.vlan || "");
-  }, [info, registered, suggested]);
+  }, [info, suggested]);
 
   const apMatches = useMemo(() => {
     const b = building.trim().toLowerCase();
@@ -132,27 +127,46 @@ export function WiredPanel({
     [registry]
   );
 
+  const resetEntryForm = () => {
+    socketTouched.current = false;
+    switchTouched.current = false;
+    portTouched.current = false;
+    switchMacTouched.current = false;
+    switchIpTouched.current = false;
+    vlanTouched.current = false;
+    setSocket("");
+    setLocation("");
+    setNotes("");
+    setSwitchName(info?.lldp?.systemName || "");
+    setSwitchPort(info?.lldp?.portId || "");
+    setSwitchMac(info?.lldp?.chassisId || "");
+    setSwitchMgmtIp(info?.lldp?.mgmtAddress || "");
+    setVlan(info?.lldp?.vlan || "");
+  };
+
   const save = () => {
-    const label = socket.trim() || suggested;
+    const label = socket.trim() || registered?.socket || suggested;
     if (!label) return;
     const key = slugify(label) || `port-${Date.now()}`;
     const adapter = info?.adapters[0];
     const gatewayIp = adapter?.gateway[0] ?? "";
     const gatewayNeighbor = info?.neighbors.find((n) => n.ip === gatewayIp);
+    const mgmtIp = switchMgmtIp.trim() || registered?.switchMgmtIp || info?.lldp?.mgmtAddress || "";
     const entry: WiredRegistryEntry = {
       socket: label,
-      building: building.trim(),
-      floor: floor.trim(),
-      location: location.trim(),
-      switchName: switchName.trim() || info?.lldp?.systemName || "",
-      switchPort: switchPort.trim() || info?.lldp?.portId || "",
-      switchMgmtIp: info?.lldp?.mgmtAddress || "",
-      vlan: vlan.trim() || info?.lldp?.vlan || "",
+      building: building.trim() || registered?.building || "",
+      floor: floor.trim() || registered?.floor || "",
+      location: location.trim() || registered?.location || "",
+      switchName: switchName.trim() || registered?.switchName || info?.lldp?.systemName || "",
+      switchPort: switchPort.trim() || registered?.switchPort || info?.lldp?.portId || "",
+      switchMgmtIp: isUnknownIp(mgmtIp) ? "" : mgmtIp,
+      switchMac: switchMac.trim() || registered?.switchMac || info?.lldp?.chassisId || "",
+      vlan: vlan.trim() || registered?.vlan || info?.lldp?.vlan || "",
       gatewayIp,
       gatewayMac: gatewayNeighbor?.mac || "",
       gatewayVendor: gatewayNeighbor?.vendor || (gatewayNeighbor ? vendorFromMac(gatewayNeighbor.mac) ?? "" : ""),
       adapterMac: adapter?.mac || "",
-      notes: notes.trim(),
+      notes: notes.trim() || registered?.notes || "",
       updatedAt: Date.now(),
     };
     const next = { ...registry };
@@ -162,6 +176,7 @@ export function WiredPanel({
     }
     next[key] = entry;
     onChange(next);
+    resetEntryForm();
   };
 
   const patch = (key: string, changes: Partial<WiredRegistryEntry>) => {
@@ -338,61 +353,60 @@ export function WiredPanel({
 
       {info ? (
         <>
-          {/* Adapters + gateway */}
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
-              <div className="flex items-center gap-2">
-                <Network className="h-4 w-4 text-slate-500" />
-                <h2 className="text-sm font-semibold text-[var(--fs-text)]">Ethernet adapter</h2>
-              </div>
-              {info.adapters.length === 0 ? (
-                <p className="mt-3 text-xs text-slate-500">
-                  No active wired adapter found. Plug in an Ethernet cable, or paste a snapshot
-                  below.
-                </p>
-              ) : (
-                <div className="mt-3 space-y-3">
-                  {info.adapters.map((a) => (
-                    <div key={`${a.name}-${a.mac}`} className="rounded-xl bg-slate-50 p-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-800">{a.name}</span>
-                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-micro font-bold text-emerald-700">
-                          {a.status || "Up"}
-                        </span>
-                        {a.linkSpeed && (
-                          <span className="text-xs text-slate-500">{a.linkSpeed}</span>
-                        )}
-                      </div>
-                      {a.description && (
-                        <p className="mt-0.5 text-xs text-slate-600">{a.description}</p>
+          {/* Adapter + gateway */}
+          <Card>
+            <div className="flex items-center gap-2">
+              <Network className="h-4 w-4 text-slate-500" />
+              <h2 className="text-sm font-semibold text-[var(--fs-text)]">
+                Your current Ethernet adapter settings
+              </h2>
+            </div>
+            {info.adapters.length === 0 ? (
+              <p className="mt-3 text-xs text-slate-500">
+                No active wired adapter found. Plug in an Ethernet cable, or paste a snapshot below.
+              </p>
+            ) : (
+              <div className="mt-3 space-y-3">
+                {info.adapters.map((a) => (
+                  <div key={`${a.name}-${a.mac}`} className="rounded-xl bg-slate-50 p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-slate-800">{a.name}</span>
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-micro font-bold text-emerald-700">
+                        {a.status || "Up"}
+                      </span>
+                      {a.linkSpeed && (
+                        <span className="text-xs text-slate-500">{a.linkSpeed}</span>
                       )}
-                      <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
-                        <Datum label="Adapter MAC" value={a.mac} mono />
-                        <Datum
-                          label="Vendor"
-                          value={vendorFromMac(a.mac) ?? "Unknown"}
-                        />
-                        <Datum
-                          label="IPv4"
-                          value={a.ipv4.length ? a.ipv4.join(", ") + (a.prefix != null ? `/${a.prefix}` : "") : "—"}
-                          mono
-                        />
-                        <Datum label="DHCP" value={a.dhcpEnabled == null ? "—" : a.dhcpEnabled ? "Yes" : "No"} />
-                        <Datum label="DNS" value={a.dns.join(", ") || "—"} mono />
-                        <Datum label="Gateway" value={a.gateway.join(", ") || "—"} mono />
-                      </dl>
                     </div>
-                  ))}
-                </div>
-              )}
-            </Card>
+                    {a.description && (
+                      <p className="mt-0.5 text-xs text-slate-600">{a.description}</p>
+                    )}
+                    <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+                      <Datum label="Adapter MAC" value={a.mac} mono />
+                      <Datum
+                        label="Vendor"
+                        value={vendorFromMac(a.mac) ?? "Unknown"}
+                      />
+                      <Datum
+                        label="IPv4"
+                        value={a.ipv4.length ? a.ipv4.join(", ") + (a.prefix != null ? `/${a.prefix}` : "") : "—"}
+                        mono
+                      />
+                      <Datum label="DHCP" value={a.dhcpEnabled == null ? "—" : a.dhcpEnabled ? "Yes" : "No"} />
+                      <Datum label="DNS" value={a.dns.join(", ") || "—"} mono />
+                      <Datum label="Gateway" value={a.gateway.join(", ") || "—"} mono />
+                    </dl>
+                  </div>
+                ))}
+              </div>
+            )}
 
-            <Card>
+            <div className="mt-4 border-t border-slate-200 pt-4">
               <div className="flex items-center gap-2">
                 <Router className="h-4 w-4 text-slate-500" />
-                <h2 className="text-sm font-semibold text-[var(--fs-text)]">Gateway</h2>
+                <h3 className="text-sm font-semibold text-[var(--fs-text)]">Gateway</h3>
               </div>
-              <dl className="mt-3 space-y-2 text-xs">
+              <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
                 <Datum label="Gateway IP" value={gatewayIp || "—"} mono />
                 <Datum label="Gateway MAC" value={gatewayNeighbor?.mac || "—"} mono />
                 <Datum label="Gateway vendor" value={gatewayVendor || "Unknown"} />
@@ -402,8 +416,8 @@ export function WiredPanel({
                   mono
                 />
               </dl>
-            </Card>
-          </div>
+            </div>
+          </Card>
 
           {/* Switch identity */}
           <Card tone={info.lldp ? "success" : "warning"}>
@@ -420,10 +434,10 @@ export function WiredPanel({
             {info.lldp ? (
               <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
                 <Datum label="Switch name" value={info.lldp.systemName || "—"} />
-                <Datum label="Port you are on" value={info.lldp.portId || "—"} mono />
-                <Datum label="Management IP" value={info.lldp.mgmtAddress || "—"} mono />
+                <Datum label="Switch port" value={info.lldp.portId || "—"} mono />
+                <Datum label="Switch management IP" value={info.lldp.mgmtAddress || "—"} mono />
                 <Datum label="VLAN" value={info.lldp.vlan || "—"} />
-                <Datum label="Chassis ID" value={info.lldp.chassisId || "—"} mono />
+                <Datum label="Switch MAC / chassis ID" value={info.lldp.chassisId || "—"} mono />
                 <Datum label="Port description" value={info.lldp.portDescription || "—"} />
               </dl>
             ) : (
@@ -494,6 +508,24 @@ export function WiredPanel({
                 }}
               />
               <Field
+                label="Switch MAC / chassis ID"
+                value={switchMac}
+                placeholder="from LLDP, or type it"
+                onChange={(v) => {
+                  switchMacTouched.current = true;
+                  setSwitchMac(v);
+                }}
+              />
+              <Field
+                label="Switch management IP"
+                value={switchMgmtIp}
+                placeholder="from LLDP, or type it"
+                onChange={(v) => {
+                  switchIpTouched.current = true;
+                  setSwitchMgmtIp(v);
+                }}
+              />
+              <Field
                 label="VLAN"
                 value={vlan}
                 placeholder="optional"
@@ -540,55 +572,6 @@ export function WiredPanel({
               </span>
             </div>
           </Card>
-
-          {/* Neighbours */}
-          <Card padding="none" className="overflow-x-auto responsive-table">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-              <div className="flex items-center gap-2">
-                <Network className="h-4 w-4 text-slate-500" />
-                <h2 className="text-sm font-semibold text-[var(--fs-text)]">Devices on this network</h2>
-              </div>
-              <span className="text-xs text-slate-600">{info.neighbors.length} devices</span>
-            </div>
-            <div className="max-h-80 overflow-auto">
-              <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-slate-50 text-left text-xs text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2 font-medium">IP</th>
-                    <th className="px-4 py-2 font-medium">MAC</th>
-                    <th className="px-4 py-2 font-medium">Vendor hint</th>
-                    <th className="px-4 py-2 font-medium">State</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {info.neighbors.length === 0 && (
-                    <tr>
-                      <td colSpan={4} className="px-4 py-6 text-center text-xs text-slate-600">
-                        Neighbour table is empty. Browse or ping a few LAN hosts to populate it.
-                      </td>
-                    </tr>
-                  )}
-                  {info.neighbors.map((n) => (
-                    <tr key={`${n.ip}-${n.mac}`} className="border-t border-slate-100">
-                      <td className="px-4 py-2 font-mono text-xs text-slate-700" data-label="IP">
-                        <span className="flex items-center gap-1.5">
-                          {n.ip}
-                          {n.isGateway && (
-                            <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-micro font-bold text-indigo-700">
-                              GATEWAY
-                            </span>
-                          )}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2 font-mono text-xs text-slate-600" data-label="MAC">{n.mac}</td>
-                      <td className="px-4 py-2 text-xs text-slate-600" data-label="Vendor">{n.vendor ?? "Unknown"}</td>
-                      <td className="px-4 py-2 text-xs text-slate-600" data-label="State">{n.state ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
         </>
       ) : (
         <Card
@@ -619,6 +602,8 @@ export function WiredPanel({
               <th className="px-4 py-2 font-medium">Location</th>
               <th className="px-4 py-2 font-medium">Switch</th>
               <th className="px-4 py-2 font-medium">Port</th>
+              <th className="px-4 py-2 font-medium">Switch IP</th>
+              <th className="px-4 py-2 font-medium">Switch MAC</th>
               <th className="px-4 py-2 font-medium">VLAN</th>
               <th className="px-4 py-2 font-medium">Gateway</th>
               <th className="px-4 py-2 font-medium">Notes</th>
@@ -628,7 +613,7 @@ export function WiredPanel({
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={10} className="px-4 py-8 text-center text-sm text-slate-600">
+                <td colSpan={12} className="px-4 py-8 text-center text-sm text-slate-600">
                   No sockets saved yet — connect a wired scanner and save the first one above.
                 </td>
               </tr>
@@ -679,6 +664,22 @@ export function WiredPanel({
                     className="w-20 rounded-md border border-slate-200 px-2 py-2 font-mono text-xs focus:border-indigo-400"
                   />
                 </td>
+                <td className="px-4 py-2" data-label="Switch IP">
+                  <input
+                    value={entry.switchMgmtIp}
+                    onChange={(e) => patch(key, { switchMgmtIp: e.target.value })}
+                    placeholder="mgmt ip"
+                    className="w-28 rounded-md border border-slate-200 px-2 py-2 font-mono text-xs focus:border-indigo-400"
+                  />
+                </td>
+                <td className="px-4 py-2" data-label="Switch MAC">
+                  <input
+                    value={entry.switchMac}
+                    onChange={(e) => patch(key, { switchMac: e.target.value })}
+                    placeholder="chassis/mac"
+                    className="w-32 rounded-md border border-slate-200 px-2 py-2 font-mono text-xs focus:border-indigo-400"
+                  />
+                </td>
                 <td className="px-4 py-2" data-label="VLAN">
                   <input
                     value={entry.vlan}
@@ -721,6 +722,57 @@ export function WiredPanel({
           </tbody>
         </table>
       </Card>
+
+      {/* Neighbours */}
+      {info && (
+        <Card padding="none" className="overflow-x-auto responsive-table">
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
+            <div className="flex items-center gap-2">
+              <Network className="h-4 w-4 text-slate-500" />
+              <h2 className="text-sm font-semibold text-[var(--fs-text)]">Devices on this network</h2>
+            </div>
+            <span className="text-xs text-slate-600">{info.neighbors.length} devices</span>
+          </div>
+          <div className="max-h-80 overflow-auto">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-slate-50 text-left text-xs text-slate-500">
+                <tr>
+                  <th className="px-4 py-2 font-medium">IP</th>
+                  <th className="px-4 py-2 font-medium">MAC</th>
+                  <th className="px-4 py-2 font-medium">Vendor hint</th>
+                  <th className="px-4 py-2 font-medium">State</th>
+                </tr>
+              </thead>
+              <tbody>
+                {info.neighbors.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-6 text-center text-xs text-slate-600">
+                      Neighbour table is empty. Browse or ping a few LAN hosts to populate it.
+                    </td>
+                  </tr>
+                )}
+                {info.neighbors.map((n) => (
+                  <tr key={`${n.ip}-${n.mac}`} className="border-t border-slate-100">
+                    <td className="px-4 py-2 font-mono text-xs text-slate-700" data-label="IP">
+                      <span className="flex items-center gap-1.5">
+                        {n.ip}
+                        {n.isGateway && (
+                          <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-micro font-bold text-indigo-700">
+                            GATEWAY
+                          </span>
+                        )}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2 font-mono text-xs text-slate-600" data-label="MAC">{n.mac}</td>
+                    <td className="px-4 py-2 text-xs text-slate-600" data-label="Vendor">{n.vendor ?? "Unknown"}</td>
+                    <td className="px-4 py-2 text-xs text-slate-600" data-label="State">{n.state ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       {/* Manual paste */}
       <Card

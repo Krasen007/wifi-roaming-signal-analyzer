@@ -18,6 +18,12 @@ export function isMac(value: string): boolean {
   return /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(normalizeMac(value));
 }
 
+/** True when an address field carries no usable value (blank / 0.0.0.0). */
+export function isUnknownIp(value: string | undefined): boolean {
+  const v = (value ?? "").trim();
+  return !v || v === "0.0.0.0";
+}
+
 /**
  * Small, curated OUI table for the vendors you meet on office LANs. A full OUI
  * database is ~30k entries; this is enough to turn a bare gateway MAC into a
@@ -212,13 +218,15 @@ function firstNumber(value: string | undefined): number | null {
 function parseLldp(parts: string[]): LldpNeighbor {
   const f = (i: number) => (parts[i] ?? "").trim();
   const source: LldpNeighbor["source"] = f(1).toUpperCase() === "CDP" ? "CDP" : "LLDP";
+  const mgmtAddress = f(6);
   return {
     source,
     chassisId: f(2),
     systemName: f(3),
     portId: f(4),
     portDescription: f(5),
-    mgmtAddress: f(6),
+    // Switches frequently advertise 0.0.0.0 when no management address is set.
+    mgmtAddress: isUnknownIp(mgmtAddress) ? "" : mgmtAddress,
     vlan: f(7),
   };
 }
@@ -455,7 +463,18 @@ function enrich(info: WiredInfo): WiredInfo {
     return ipValue(a.ip) - ipValue(b.ip);
   });
 
-  return { ...info, neighbors };
+  // LLDP often omits the switch management IP (0.0.0.0). When it does, look the
+  // chassis MAC up in the ARP/neighbour table to recover it.
+  let lldp = info.lldp;
+  if (lldp && isUnknownIp(lldp.mgmtAddress)) {
+    const chassis = normalizeMac(lldp.chassisId);
+    if (isMac(chassis)) {
+      const match = neighbors.find((n) => n.mac === chassis);
+      if (match) lldp = { ...lldp, mgmtAddress: match.ip };
+    }
+  }
+
+  return { ...info, neighbors, lldp };
 }
 
 /** Slug used as the wired-registry key (socket labels stay human friendly). */

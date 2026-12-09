@@ -1,4 +1,5 @@
 import type { Band, Registry, WiredRegistry } from "./types";
+import { isUnknownIp } from "./wired";
 
 const KEY = "floorscope.registry.v1";
 const WIRED_KEY = "floorscope.wiredRegistry.v1";
@@ -114,6 +115,7 @@ export function loadWiredRegistry(): WiredRegistry {
     if (!entry || typeof entry !== "object") continue;
     const text = (value: unknown) => (typeof value === "string" ? value : "");
     const socket = text(entry.socket) || key;
+    const switchMgmtIp = text(entry.switchMgmtIp);
     const next: WiredRegistry[string] = {
       socket,
       building: text(entry.building),
@@ -121,7 +123,8 @@ export function loadWiredRegistry(): WiredRegistry {
       location: text(entry.location),
       switchName: text(entry.switchName),
       switchPort: text(entry.switchPort),
-      switchMgmtIp: text(entry.switchMgmtIp),
+      switchMgmtIp: isUnknownIp(switchMgmtIp) ? "" : switchMgmtIp,
+      switchMac: text(entry.switchMac),
       vlan: text(entry.vlan),
       gatewayIp: text(entry.gatewayIp),
       gatewayMac: text(entry.gatewayMac),

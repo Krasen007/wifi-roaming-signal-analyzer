@@ -130,6 +130,28 @@ try {
 } catch { }`;
 
 /**
+ * Waits for the LLDP capture to produce a result, then asks the bridge to shut
+ * down. It only starts counting once the browser has actually connected, and a
+ * short grace period lets the snapshot loop write at least one `wired.txt` that
+ * already contains the switch identity.
+ */
+const LLDP_WATCH_PS = `param($lldpFile, $state)
+while (-not $state.stop) {
+  if (-not $state.active) { Start-Sleep -Milliseconds 500; continue }
+  try {
+    if (Test-Path -LiteralPath $lldpFile) {
+      $text = Get-Content -LiteralPath $lldpFile -Raw -ErrorAction SilentlyContinue
+      if ($text -and $text.Contains('LLDP|')) {
+        Start-Sleep -Seconds 6
+        $state.stop = $true
+        break
+      }
+    }
+  } catch { }
+  Start-Sleep -Milliseconds 500
+}`;
+
+/**
  * Build a self-contained Windows batch file for one scanner mode. It starts
  * only that scan loop, serves only its output behind a random token, and opens
  * the matching live view.
@@ -150,7 +172,12 @@ export function buildBridgeBat(opts: {
   const token = psQuote(opts.token);
   const fileName = opts.mode === "wifi" ? "scan.txt" : "wired.txt";
   const queryParam = opts.mode === "wifi" ? "live" : "wired";
-  const title = opts.mode === "wifi" ? "Wi-Fi" : "wired";
+  const windowTitle =
+    opts.mode === "wifi" ? "FloorScope Wi-Fi scanner" : "FloorScope wired scanner";
+  const stopHint =
+    opts.mode === "wifi"
+      ? "Keep this window open. Press Ctrl+C or close it to stop."
+      : "This window closes on its own once the switch has been identified.";
   const worker =
     opts.mode === "wifi"
       ? `$loop = {
@@ -190,7 +217,14 @@ ${LLDP_CAPTURE_PS}
 '@
 $psLldp = [PowerShell]::Create()
 $null = $psLldp.AddScript($lldpScript).AddArgument($lldpFile)
-$null = $psLldp.BeginInvoke()`;
+$null = $psLldp.BeginInvoke()
+
+$watchScript = @'
+${LLDP_WATCH_PS}
+'@
+$psWatch = [PowerShell]::Create()
+$null = $psWatch.AddScript($watchScript).AddArgument($lldpFile).AddArgument($stopState)
+$null = $psWatch.BeginInvoke()`;
 
   const ps = `$ErrorActionPreference = 'Stop'
 $origin = '${origin}'
@@ -205,6 +239,8 @@ $lldpFile = Join-Path $scanDir 'lldp.txt'
 $psScan = $null
 $psWired = $null
 $psLldp = $null
+$psWatch = $null
+$stopState = [hashtable]::Synchronized(@{ stop = $false; active = $false })
 
 ${worker}
 
@@ -229,6 +265,7 @@ if ($null -eq $listener) {
   try { if ($psScan) { $psScan.Stop(); $psScan.Dispose() } } catch { }
   try { if ($psWired) { $psWired.Stop(); $psWired.Dispose() } } catch { }
   try { if ($psLldp) { $psLldp.Stop(); $psLldp.Dispose() } } catch { }
+  try { if ($psWatch) { $psWatch.Stop(); $psWatch.Dispose() } } catch { }
   throw 'Could not start the local scanner listener. Try running the .bat as administrator.'
 }
 
@@ -237,21 +274,23 @@ $bridgePath = '/${token}/${fileName}'
 $openUrl = $siteUrl + '?${queryParam}=' + [uri]::EscapeDataString($bridgeUrl)
 
 Write-Host ''
-Write-Host 'FloorScope ${title} scanner bridge'
+Write-Host '${windowTitle}'
 Write-Host '-------------------------'
 Write-Host ('Output file: ' + $dataFile)
 Write-Host ('Bridge    : ' + $bridgeUrl)
 Write-Host ('Opening   : ' + $openUrl)
 Write-Host ''
 Write-Host 'In the browser, click "Connect local scanner" and allow local network access.'
-Write-Host 'Keep this window open. Press Ctrl+C or close it to stop.'
+Write-Host '${stopHint}'
 Write-Host ''
 
 Start-Process $openUrl
 
 try {
-  while ($true) {
-    $ctx = $listener.GetContext()
+  while (-not $stopState.stop) {
+    $task = $listener.GetContextAsync()
+    if (-not $task.Wait(1000)) { continue }
+    $ctx = $task.Result
     $req = $ctx.Request
     $res = $ctx.Response
     try {
@@ -278,6 +317,7 @@ try {
         $res.ContentLength64 = $body.Length
         $res.OutputStream.Write($body, 0, $body.Length)
       } else {
+        $stopState.active = $true
         $targetFile = $dataFile
         if (-not [System.IO.File]::Exists($targetFile)) {
           $body = [System.Text.Encoding]::UTF8.GetBytes('snapshot not written yet')
@@ -303,6 +343,7 @@ try {
   try { if ($psScan) { $psScan.Stop(); $psScan.Dispose() } } catch { }
   try { if ($psWired) { $psWired.Stop(); $psWired.Dispose() } } catch { }
   try { if ($psLldp) { $psLldp.Stop(); $psLldp.Dispose() } } catch { }
+  try { if ($psWatch) { $psWatch.Stop(); $psWatch.Dispose() } } catch { }
 }
 `;
 
@@ -315,14 +356,14 @@ try {
   const header = [
     "@echo off",
     "setlocal",
-    `title FloorScope ${title} scanner bridge`,
-    `echo FloorScope ${title} scanner bridge`,
-    "echo Keep this window open while analyzing. Press Ctrl+C or close it to stop.",
+    `title ${windowTitle}`,
+    `echo ${windowTitle}`,
+    `echo ${stopHint}`,
     "echo.",
     runner,
     "echo.",
     "echo Scanner stopped.",
-    "pause",
+    ...(opts.mode === "wifi" ? ["pause"] : ["if errorlevel 1 pause"]),
     "exit /b",
     PS_MARKER,
   ];

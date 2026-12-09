@@ -102,6 +102,7 @@ export interface WiredRegistryEntry {
   switchName: string;
   switchPort: string;
   switchMgmtIp: string;
+  switchMac: string;
   vlan: string;
   gatewayIp: string;
   gatewayMac: string;

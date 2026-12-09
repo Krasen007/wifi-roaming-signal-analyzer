@@ -78,16 +78,24 @@ export function useWiredWatch(onText: (text: string) => void): WiredWatch {
           }
         }
       } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof LiveSourceError
-              ? err.message
-              : "Lost access to the wired snapshot. The scanner may have stopped — reconnect to read it again."
-          );
-          if (bridge) {
-            setWatching(false);
-            handleRef.current = null;
-          }
+        if (cancelled) return;
+        if (bridge && lastKeyRef.current) {
+          // The loopback bridge already delivered a snapshot and then shut down
+          // (it now stops itself once the switch is identified). Treat that as a
+          // clean stop instead of an error, keeping the captured data on screen.
+          setError(null);
+          setWatching(false);
+          handleRef.current = null;
+          return;
+        }
+        setError(
+          err instanceof LiveSourceError
+            ? err.message
+            : "Lost access to the wired snapshot. The scanner may have stopped — reconnect to read it again."
+        );
+        if (bridge) {
+          setWatching(false);
+          handleRef.current = null;
         }
       }
     };
